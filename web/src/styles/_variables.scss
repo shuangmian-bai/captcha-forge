@@ -1,0 +1,14 @@
+// 设计令牌集中在一处：改配色/间距只改这里，组件样式只引用变量。
+$bg: #f5f6f8;
+$surface: #ffffff;
+$border: #dfe3e8;
+$text: #1f2933;
+$muted: #6b7785;
+$primary: #2563eb;
+$primary-dark: #1d4ed8;
+$ok: #15803d;
+$warn: #b45309;
+$bad: #b91c1c;
+$radius: 8px;
+$gap: 16px;
+$mono: "JetBrains Mono", "SFMono-Regular", Consolas, monospace;

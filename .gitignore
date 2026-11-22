@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# 测试与缓存
+.pytest_cache/
+.cache/
+
+# 运行数据与产物（模型、数据集、反馈、前端构建产物）
+data/
+view/
+
+# 环境与凭据
+config/.env
+*.local
+
+# 前端
+web/node_modules/
+web/dist/
+
+# 编辑器与系统
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# 日志
+*.log
