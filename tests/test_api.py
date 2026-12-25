@@ -14,7 +14,7 @@ from PIL import Image
 
 from main import create_app
 
-from .helpers import click_pair, noise_canvas
+from .helpers import block_puzzle_pair, click_pair, noise_canvas
 
 
 def _data_uri(array: np.ndarray) -> str:
@@ -59,6 +59,23 @@ def test_solve_click_returns_sorted_results(client):
     scores = [item["score"] for item in payload["results"]]
     assert scores == sorted(scores, reverse=True)
     assert payload["results"][0]["payload"]["points"]
+
+
+def test_solve_slider_block_via_api(client):
+    image, piece = block_puzzle_pair(hole_x=188)
+    response = client.post(
+        "/api/v1/solve",
+        json={
+            "type": "slider",
+            "images": {"image": _data_uri(image), "piece": _data_uri(piece)},
+            "solvers": ["block"],
+        },
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["results"], payload["diagnostics"]
+    assert payload["results"][0]["payload"]["x"] == 188
+    assert payload["diagnostics"]["images"]["piece"] == [47, 155]
 
 
 def test_solve_unknown_type_is_400(client):

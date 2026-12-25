@@ -1,8 +1,11 @@
-"""滑块验证码：用"带缺口图 - 完整背景图"的列差分找缺口横坐标。
+"""滑块验证码（方案 profile / edge）：用"带缺口图 - 完整背景图"的列差分找缺口横坐标。
 
 两种方案（同一文件里给出，注册表按 key 区分）
     profile：有完整背景图时最稳，缺口处像素差异最大；
     edge   ：只有一张图时退化为"找最强竖直边缘"，先验更低（容易误命中干扰线）。
+
+另有拼图滑块（blockPuzzle：带缺口底图 + RGBA 拼图块）见 block.py。
+类型元信息在 solvers/slider/__init__.py（包入口先于方案模块注册）。
 
 输出契约
     payload = {"x": <int>}，单位是图像像素；detail 给峰值显著度与候选列。
@@ -17,22 +20,7 @@ import numpy as np
 
 from core.imaging import build_gray
 from core.models import Candidate
-from core.models import CaptchaType, ImageInputSpec
-from core.registry import register_solver, register_type
-
-register_type(
-    CaptchaType(
-        id="slider",
-        name="滑块验证码",
-        description="返回缺口从左边界起的横坐标（像素），用于计算拖动距离。",
-        inputs=(
-            ImageInputSpec("image", True, "带缺口的滑块图（RGB）"),
-            ImageInputSpec("background", False, "完整背景图（有它时用列差分，更稳）"),
-        ),
-        output='{"x": 78}',
-        how="有背景图时逐像素求差取列峰值；只有一张图时退化为竖直边缘搜索（先验更低）。",
-    )
-)
+from core.registry import register_solver
 from solvers.base import Solver, SolveRequest
 
 _MIN_BUTTON_RATIO = 0.25  # 滑块按钮固定在左侧，这段区间不参与搜索（实测有效）

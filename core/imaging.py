@@ -35,6 +35,43 @@ def to_gray(rgb: np.ndarray) -> np.ndarray:
     return np.clip(gray, 0, 255).astype(np.uint8)
 
 
+def has_alpha(rgb: np.ndarray) -> bool:
+    """图像是否带 alpha 通道（HxWx4）。"""
+    return rgb.ndim == 3 and rgb.shape[2] == 4
+
+
+def alpha_mask(rgb: np.ndarray, threshold: int = 60) -> np.ndarray | None:
+    """从 RGBA 图提取不透明掩膜（True=拼图块本体）；无 alpha 通道返回 None。
+
+    滑块拼图类验证码的"块"是 RGBA PNG，透明区域才是背景；没有 alpha 就无从
+    知道块的轮廓，因此这里明确返回 None，由调用方决定跳过并记诊断。
+    """
+    if not has_alpha(rgb):
+        return None
+    return rgb[..., 3] > threshold
+
+
+def _erode_cross(mask: np.ndarray) -> np.ndarray:
+    """4 邻域腐蚀一次（只认上下左右，不认对角）：轮廓宽度稳定为 1 像素。"""
+    out = mask.copy()
+    out[1:, :] &= mask[:-1, :]
+    out[:-1, :] &= mask[1:, :]
+    out[:, 1:] &= mask[:, :-1]
+    out[:, :-1] &= mask[:, 1:]
+    return out
+
+
+def mask_boundary(mask: np.ndarray) -> np.ndarray:
+    """掩膜内边界（True=边界像素）：mask 减去腐蚀一次。
+
+    拼图块对齐用：把块的内边界与底图上的高亮缺口线/暗区对比，而不是拿整块
+    面积做相关——缺口内部颜色可能和拼块本身接近，边界才携带轮廓信息。
+    """
+    if mask.ndim != 2 or not mask.any():
+        return np.zeros_like(mask, dtype=bool)
+    return mask & ~_erode_cross(mask)
+
+
 def _bright_background(gray: np.ndarray) -> bool:
     """判断背景是不是亮的：比较外圈（背景）与中心（可能是字）的均值。"""
     h, w = gray.shape

@@ -16,7 +16,7 @@ from core.config import Settings
 from core.errors import InvalidRequestError
 from service.inputs import load_image, load_image_bytes, load_images_bytes
 
-from .helpers import click_pair
+from .helpers import block_puzzle_pair, click_pair
 
 
 def _png_bytes(array: np.ndarray) -> bytes:
@@ -88,6 +88,17 @@ def test_load_images_bytes_multi(settings):
     image, target = click_pair((50, 20))
     loaded = load_images_bytes({"image": _png_bytes(image), "target": _png_bytes(target)}, settings)
     assert set(loaded) == {"image", "target"}
+
+
+def test_load_image_bytes_keeps_alpha_for_puzzle_piece(settings):
+    """带透明通道的拼图块保留 RGBA，无透明通道的图仍是 RGB——两条契约互不影响。"""
+    _, piece = block_puzzle_pair()
+    rgba = load_image_bytes(_png_bytes(piece), settings)
+    assert rgba.shape == piece.shape and rgba.shape[2] == 4
+    assert rgba[..., 3].any()
+    image, _ = click_pair((50, 20))
+    rgb = load_image_bytes(_png_bytes(image), settings)
+    assert rgb.shape == image.shape and rgb.shape[2] == 3
 
 
 def test_url_fetch_enabled(url_settings):

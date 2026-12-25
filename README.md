@@ -35,9 +35,20 @@ scripts/     合成数据集、训练、冒烟
 tests/       pytest
 ```
 
-数据流：`请求 → api（校验/鉴权）→ service.inputs（解码成 RGB 数组）→ service.dispatcher（并发跑全部方案）→ service.scoring（合并排序）→ 返回`。
+数据流：`请求 → api（校验/鉴权）→ service.inputs（解码成 RGB/RGBA 数组）→ service.dispatcher（并发跑全部方案）→ service.scoring（合并排序）→ 返回`。
 
 分层依赖单向向下：`api → service → solvers → core`，core 不反向依赖任何一层。
+
+### 滑块类型支持三种输入形态
+
+| 输入 | 方案 | 说明 |
+| --- | --- | --- |
+| `image` + `background` | `profile@gray/gauss3` | 阶梯滑块：带缺口图与完整背景图做列差分 |
+| `image` | `edge@gray/gauss3` | 只有一张图时退化为竖直边缘搜索（先验低） |
+| `image` + `piece` | `block@white/dark` | 拼图式滑块（AJ-Captcha blockPuzzle 形态）：`image` 是带缺口底图（缺口内暗、边缘一圈高亮线），`piece` 是 RGBA 拼图块（alpha 轮廓即块形状，竖条与底图等高）。`white` 变体用块内边界对齐纯白高亮线，`dark` 变体用"外亮内暗"对比度兜底。返回 `{"x": <竖条左边缘像素列>}` |
+
+带透明通道的 PNG 在输入解码时保留为 RGBA（无 alpha 的图仍是 RGB）；拼图块没有
+alpha 时 `block` 方案返回空候选并在诊断里记录原因，不会硬凑一个假坐标。
 
 ## 环境与运行
 

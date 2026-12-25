@@ -1,4 +1,8 @@
-"""输入解码：URL / base64 / 本地路径 / 上传字节 四种来源统一成 RGB numpy 数组。
+"""输入解码：URL / base64 / 本地路径 / 上传字节 四种来源统一成 numpy 数组。
+
+通道约定：无透明通道的图统一转 RGB（HxWx3）；带透明通道的图（如滑块拼图块
+RGBA PNG）保留 RGBA（HxWx4），否则 alpha 轮廓会在解码阶段被抹掉，滑块拼图
+方案无从对齐。需要灰度/RGB 的方案由 core.imaging 统一只取 [:3]。
 
 安全边界（这类接口最容易被拿来读服务器文件）
     - 路径必须落在 CAPTCHA_PATH_ROOTS（默认只有 data/）之内，用 realpath 前缀校验，
@@ -144,7 +148,7 @@ def _normalize_ref(ref: ImageRef) -> ImageRef:
 
 
 def load_image_bytes(data: bytes, settings: Settings) -> np.ndarray:
-    """把原始图片字节解码成 HxWx3 uint8（multipart 上传入口用）。
+    """把原始图片字节解码成 HxWx3（RGB）或 HxWx4（RGBA）uint8（multipart 上传入口用）。
 
     与 load_image 共用同一套体积/尺寸/格式校验，保证"上传文件"与"引用解码"
     两条路径的语义完全一致——避免上传入口漏检解压炸弹。
@@ -158,16 +162,19 @@ def load_image_bytes(data: bytes, settings: Settings) -> np.ndarray:
                 raise InvalidRequestError(
                     f"图片边长超过上限 {settings.max_image_side}：{handle.size}", code="image_too_large"
                 )
-            rgb = np.asarray(handle.convert("RGB"), dtype=np.uint8)
+            # 有 alpha 的图（RGBA/LA/调色板透明度）保留 alpha 通道；其余照旧转 RGB，
+            # 不改变既有三类验证码的输入契约（测试里断言 RGB 图仍是 HxWx3）
+            keep_alpha = handle.mode in ("RGBA", "LA", "PA") or "transparency" in handle.info
+            image = np.asarray(handle.convert("RGBA" if keep_alpha else "RGB"), dtype=np.uint8)
     except UnidentifiedImageError as exc:
         raise InvalidRequestError("无法识别的图片格式", code="bad_image") from exc
     except OSError as exc:
         raise InvalidRequestError(f"图片解码失败：{exc}", code="bad_image") from exc
-    return rgb
+    return image
 
 
 def load_image(ref: ImageRef, settings: Settings) -> np.ndarray:
-    """把一个图像引用解码成 HxWx3 uint8。"""
+    """把一个图像引用解码成 HxWx3（RGB）或 HxWx4（RGBA）uint8。"""
     ref = _normalize_ref(ref)
     if isinstance(ref, str):
         data = _decode_base64(ref)

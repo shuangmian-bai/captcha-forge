@@ -13,7 +13,7 @@ from scripts import make_synthetic_dataset as synth
 from service.training import train_solver
 from solvers.base import SolveOptions, SolveRequest
 
-from .helpers import checker, click_pair, slider_pair
+from .helpers import block_puzzle_pair, checker, click_pair, slider_pair
 
 
 def _solve(dispatcher, type_id, images, **kwargs):
@@ -52,6 +52,52 @@ def test_slider_edge_runs_with_single_image(dispatcher):
     report = _solve(dispatcher, "slider", {"image": slider}, solvers=["edge"])
     assert report["results"]
     assert 60 <= report["results"][0]["payload"]["x"] <= 110
+
+
+def test_slider_block_white_variant_finds_hole(dispatcher):
+    image, piece = block_puzzle_pair(hole_x=176)
+    report = _solve(
+        dispatcher,
+        "slider",
+        {"image": image, "piece": piece},
+        solvers=["block"],
+        variants=["white"],
+    )
+    results = report["results"]
+    assert results, report["diagnostics"]
+    assert results[0]["payload"]["x"] == 176
+    assert results[0]["methods"][0]["detail"]["white_frac"] == 1.0
+
+
+def test_slider_block_dark_variant_contrast_fallback(dispatcher):
+    image, piece = block_puzzle_pair(hole_x=203)
+    report = _solve(
+        dispatcher,
+        "slider",
+        {"image": image, "piece": piece},
+        solvers=["block"],
+        variants=["dark"],
+    )
+    results = report["results"]
+    assert results, report["diagnostics"]
+    assert abs(results[0]["payload"]["x"] - 203) <= 1
+    assert results[0]["methods"][0]["detail"]["fallback"] is True
+
+
+def test_slider_block_missing_piece_is_skipped(dispatcher):
+    image, _ = block_puzzle_pair(hole_x=176)
+    report = _solve(dispatcher, "slider", {"image": image}, solvers=["block"])
+    assert report["results"] == []
+    reasons = " ".join(item["reason"] for item in report["diagnostics"]["skipped"])
+    assert "piece" in reasons
+
+
+def test_slider_block_without_alpha_returns_no_candidate(dispatcher):
+    image, piece = block_puzzle_pair(hole_x=176)
+    opaque_piece = piece[..., :3].copy()
+    report = _solve(dispatcher, "slider", {"image": image, "piece": opaque_piece}, solvers=["block"])
+    assert report["results"] == []
+    assert report["diagnostics"]["candidates"] == 0
 
 
 def test_plugin_type_is_discovered(dispatcher):

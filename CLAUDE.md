@@ -22,12 +22,13 @@ CaptchaForge 是可扩展的验证码识别平台。核心模型是三维扩展�
 1. **契约唯一真源**：`core/models.py` 的数据结构、`solvers/base.py` 的 Solver 契约是契约层。类型/方案/变体的 id 规则集中在此，未知 id 返回 400（`no_solver`），不静默兜底。
 2. **子模与变体绑定**：训练与推理必须用同一变体。`(类型, 方案, 变体)` 三元组决定子模文件，跨变体不复用。
 3. **排序规则唯一真源**：候选合并与排序只在 `service/scoring.py`。改排序必须同步 `docs/设计-可扩展打码平台.md`，不允许各方案各排一次（阈值与语义会漂移）。
-4. **输入解码唯一入口**：所有图像来源（URL / base64 / path / 上传字节）必须走 `service/inputs.py`，共用同一套体积/尺寸/格式校验。新增输入通道时复用 `load_image_bytes`，不要另起解码逻辑。
+4. **输入解码唯一入口**：所有图像来源（URL / base64 / path / 上传字节）必须走 `service/inputs.py`，共用同一套体积/尺寸/格式校验。新增输入通道时复用 `load_image_bytes`，不要另起解码逻辑。带 alpha 的 PNG 保留 RGBA（HxWx4，供拼图块轮廓使用），无 alpha 的图仍是 RGB（HxWx3），既有类型契约不变。
 5. **模型与数据不入库**：`data/`（模型、数据集、反馈）、`view/`（前端产物）都在 `.gitignore`，运行时生成。
 6. **安全边界**：路径限 `CAPTCHA_PATH_ROOTS`；URL 拉取默认关闭且默认拒绝内网（SSRF 防护）；配置 `CAPTCHA_API_TOKEN` 后写接口需鉴权。任何输出不得泄露 token、私钥、密码。
 7. **长任务单线程**：后台任务（批量识别、训练）走 `service/tasks.py` 的队列，单线程串行，避免并发写模型/数据集。
 8. **合成样本仅用于链路验证**：`scripts/make_synthetic_dataset.py` 生成的样本只能验证流水线、训练、排序、接口是否打通，**不得写进文档结论或当作真实站点效果**。
-9. **前端构建产物**：`web/` 改动后要 `cd web && npm run build` 重建到 `view/`，后端才会挂载到新页面。
+9. **一类型多方案文件时类型元信息放包入口**：`solvers/<type>/` 下有多个方案模块时，`register_type(...)` 放在该包 `__init__.py`，保证先于方案模块注册（否则注册表先建占位类型并打告警）。
+10. **前端构建产物**：`web/` 改动后要 `cd web && npm run build` 重建到 `view/`，后端才会挂载到新页面。
 
 ## 与 README 分工
 
