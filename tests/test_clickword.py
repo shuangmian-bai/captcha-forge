@@ -49,7 +49,7 @@ def test_clickword_glyph_returns_points_in_word_order(dispatcher):
         "clickword",
         {"image": image},
         solvers=["glyph"],
-        variants=["sat"],
+        variants=["auto"],
         hints={"wordList": words},
         timeout_ms=60000,
     )

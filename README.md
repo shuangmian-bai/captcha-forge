@@ -53,9 +53,10 @@ tests/       pytest
 AJ-Captcha 风控点选：底图上有若干彩色散字，`hints.wordList` 给出要依次点击的文字。
 
 - 类型：`clickword`，输入 `image`；输出 `{"points": [[x, y], ...]}`（与 wordList 同序，像素坐标）。
-- 方案：`glyph@sat` —— 高饱和掩膜（`core.imaging.saturation_mask`）→ 连通域候选框
-  （`core.imaging.connected_boxes`）→ 用系统中文字体（Noto CJK / 文泉驿 / AR PL / Droid 等候选）
-  渲染 wordList 字形，多字号/多角度做 NCC → 互异分配候选框 → 按顺序返回框中心。
+- 方案：`glyph@auto` —— 先取实色连通域候选（字符常为纯色平涂；按精确颜色出现次数筛色块 +
+  `core.imaging.connected_boxes`），候选不足时用高饱和掩膜（`core.imaging.saturation_mask`）兜底并合并；
+  再用系统中文字体（Noto CJK / 文泉驿 / AR PL / Droid 等候选）渲染 wordList 字形，多字号/多角度
+  在候选框掩膜内做 NCC → 互异分配候选框 → 按顺序返回框中心。
 - 调用示例：`{"type":"clickword","images":{"image":"<base64>"},"hints":{"wordList":["渐","令","反"]},"solvers":["glyph"]}`。
 - 字体：默认用候选路径里的中文字体；可用 `hints.fonts`（`[[path, index], ...]`）补充，
   找不到任何中文字体时该方案返回空候选并记录日志。

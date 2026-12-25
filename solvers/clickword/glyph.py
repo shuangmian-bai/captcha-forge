@@ -1,11 +1,16 @@
 """点选文字（AJ-Captcha clickWord）：定位 wordList 里各文字的字形位置。
 
-算法
-    1) 彩色字叠在低饱和底图上 → saturation_mask 取高饱和掩膜；
-    2) connected_boxes 得候选文字框；
-    3) 把 wordList 的每个文字用多套中文字体、多字号、多角度渲染成字形模板，
-       在饱和掩膜上做 NCC，取"模板中心落在候选框内"的最大分；
-    4) 互异分配（每个框只能给一个字）取总分最大的排列 → 各框中心按 wordList 顺序输出。
+算法（2026-12-26 两版合并）
+    1) 取候选字框：
+       - 首选「实色连通域」：字符是纯色平涂，按出现次数靠前的精确颜色（默认 count>=100）
+         取掩膜 → connected_boxes → 面积/边长过滤；这招在彩色底图上仍然有效；
+       - 实色候选不足 len(wordList) 时退回「高饱和掩膜 + 连通域」（saturation_mask），
+         并把两者按框重叠去重合并。
+    2) 对每个候选框的掩膜裁剪做字形匹配：把 wordList 的每个文字用多套中文字体、
+       多字号、多角度渲染成字形模板，在候选框掩膜内做 NCC，取最大分。
+    3) 互异分配（每个框只给一个字）取总分最大的排列；候选框过多时先按每框最高分裁到
+       len(words)+3 个，避免排列爆炸。
+    4) 各框中心按 wordList 顺序输出。
 
 输入
     image : 验证码底图（RGB）
@@ -16,7 +21,7 @@
     payload = {"points": [[x, y], ...]}（与 wordList 同序，像素坐标，整数）
 
 依赖：numpy + Pillow + 系统中文字体（Noto CJK / 文泉驿 / AR PL / Droid 等候选路径，
-找不到时可用 hints.fonts 指定）。实测 2026-12-26：真实站点 clickWord 3 字 3/3 命中。
+找不到时可用 hints.fonts 指定）。实测：真实站点 clickWord 校验通过。
 """
 
 from __future__ import annotations
@@ -93,17 +98,82 @@ def _fonts_from_hints(extra: object) -> List[Tuple[str, int]]:
     return fonts
 
 
+_SOLID_MIN_AREA, _SOLID_MAX_AREA = 150.0, 700.0
+_SOLID_MIN_SIDE, _SOLID_MAX_SIDE = 12, 55
+
+
+def _solid_candidates(rgb: np.ndarray, min_count: int = 100) -> List[Tuple[Tuple[int, int, int, int], np.ndarray]]:
+    """实色连通域候选：字符是纯色平涂，精确颜色出现次数靠前的色块往往就是字。
+
+    返回 [(bbox, mask_crop_float), ...]；bbox 为 (x0, y0, x1, y1)，mask_crop 与 bbox 等大。
+    """
+    if rgb.ndim != 3:
+        return []
+    pixels = rgb[..., :3]
+    flat = pixels.reshape(-1, 3)
+    colors, counts = np.unique(flat, axis=0, return_counts=True)
+    order = np.argsort(counts)[::-1]
+    out: List[Tuple[Tuple[int, int, int, int], np.ndarray]] = []
+    seen = set()
+    for idx in order[:60]:
+        if int(counts[idx]) < int(min_count):
+            break
+        color = colors[idx]
+        mask = np.all(pixels == color, axis=2)
+        for x0, y0, x1, y1 in connected_boxes(mask, dilate_size=5):
+            crop = mask[y0 : y1 + 1, x0 : x1 + 1]
+            area = float(crop.sum())
+            width, height = x1 - x0 + 1, y1 - y0 + 1
+            if not (_SOLID_MIN_AREA <= area <= _SOLID_MAX_AREA):
+                continue
+            if not (_SOLID_MIN_SIDE <= width <= _SOLID_MAX_SIDE and _SOLID_MIN_SIDE <= height <= _SOLID_MAX_SIDE):
+                continue
+            key = (x0 // 4, y0 // 4, x1 // 4, y1 // 4)
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(((x0, y0, x1, y1), crop.astype(np.float64)))
+    return out
+
+
+def _sat_candidates(rgb: np.ndarray, threshold: int = 90) -> List[Tuple[Tuple[int, int, int, int], np.ndarray]]:
+    """高饱和色块候选（原方案）：适合彩色字叠在低饱和渐变底图上的情况。"""
+    mask = saturation_mask(rgb, threshold)
+    out: List[Tuple[Tuple[int, int, int, int], np.ndarray]] = []
+    for x0, y0, x1, y1 in connected_boxes(mask, dilate_size=5):
+        crop = mask[y0 : y1 + 1, x0 : x1 + 1]
+        area = float(crop.sum())
+        width, height = x1 - x0 + 1, y1 - y0 + 1
+        if not (_MIN_AREA <= area <= _MAX_AREA):
+            continue
+        if not (_MIN_SIDE <= width <= _MAX_SIDE and _MIN_SIDE <= height <= _MAX_SIDE):
+            continue
+        out.append(((x0, y0, x1, y1), crop.astype(np.float64)))
+    return out
+
+
+def _overlaps(a: Tuple[int, int, int, int], b: Tuple[int, int, int, int]) -> bool:
+    ix0, iy0 = max(a[0], b[0]), max(a[1], b[1])
+    ix1, iy1 = min(a[2], b[2]), min(a[3], b[3])
+    if ix1 < ix0 or iy1 < iy0:
+        return False
+    inter = (ix1 - ix0 + 1) * (iy1 - iy0 + 1)
+    area_a = (a[2] - a[0] + 1) * (a[3] - a[1] + 1)
+    area_b = (b[2] - b[0] + 1) * (b[3] - b[1] + 1)
+    return inter >= 0.5 * min(area_a, area_b)
+
+
 @register_solver
 class ClickWordGlyphSolver(Solver):
     type_id = "clickword"
     key = "glyph"
     label = "字形模板匹配（点选文字）"
     description = (
-        "高饱和掩膜找候选字框，用多套中文字体渲染 wordList 字形做多尺度/多角度 NCC，"
-        "再做互异分配；适合 AJ-Captcha clickWord 这类彩色散字点选。"
+        "实色连通域（不足时高饱和掩膜兜底合并）找候选字框，用多套中文字体渲染 wordList 字形做"
+        "多尺度/多角度 NCC，再做互异分配；适合 AJ-Captcha clickWord 这类彩色散字点选。"
     )
-    VARIANTS = ("sat",)
-    PRIORS = {"sat": 0.72}
+    VARIANTS = ("auto",)
+    PRIORS = {"auto": 0.72}
     requires = ("image",)
     trainable = False
     output_hint = '{"points": [[120, 76], [154, 43], [234, 39]]}'
@@ -121,61 +191,52 @@ class ClickWordGlyphSolver(Solver):
             return []
 
         rgb = request.images["image"]
-        threshold = int(hints.get("satThreshold", 90))
-        mask = saturation_mask(rgb, threshold).astype(np.float64)
-        if float(mask.sum()) < _MIN_AREA:
-            self.log.info("高饱和像素过少（threshold=%s），无候选文字", threshold)
+        solid = _solid_candidates(rgb)
+        if len(solid) >= len(words):
+            candidates, source = solid, "solid"
+        else:
+            sat = _sat_candidates(rgb, int(hints.get("satThreshold", 90)))
+            if not solid:
+                candidates, source = sat, "sat"
+            else:
+                candidates, source = list(solid), "union"
+                for item in sat:
+                    if not any(_overlaps(item[0], chosen[0]) for chosen in candidates):
+                        candidates.append(item)
+        if len(candidates) < len(words):
+            self.log.info("候选框 %d 个，少于文字数 %d 个（source=%s）", len(candidates), len(words), source)
             return []
-
-        boxes = connected_boxes(mask > 0, dilate_size=5)
-        comps: List[Tuple[int, int, int, int]] = []
-        for x0, y0, x1, y1 in boxes:
-            area = float(mask[y0 : y1 + 1, x0 : x1 + 1].sum())
-            if not (_MIN_AREA <= area <= _MAX_AREA):
-                continue
-            if not (_MIN_SIDE <= x1 - x0 + 1 <= _MAX_SIDE and _MIN_SIDE <= y1 - y0 + 1 <= _MAX_SIDE):
-                continue
-            comps.append((x0, y0, x1, y1))
-        if len(comps) < len(words):
-            self.log.info("候选框 %d 个，少于文字数 %d 个", len(comps), len(words))
-            return []
-        if len(comps) > _MAX_CANDIDATES:
-            comps = sorted(comps, key=lambda b: -float(mask[b[1] : b[3] + 1, b[0] : b[2] + 1].sum()))[:_MAX_CANDIDATES]
 
         fonts = _fonts_from_hints(hints.get("fonts"))
         if not fonts:
             self.log.info("没有可用的中文字体（可用 hints.fonts 指定）")
             return []
 
-        height, width = mask.shape
-        scores = np.zeros((len(words), len(comps)), dtype=np.float64)
+        scores = np.zeros((len(words), len(candidates)), dtype=np.float64)
         for wi, ch in enumerate(words):
             for font_path, index in fonts:
                 for size in _SIZES:
-                    if size * 2 >= min(height, width):
-                        continue
                     for angle in _ANGLES:
                         template = _render_glyph(ch, font_path, index, size, angle)
                         if template is None:
                             continue
                         th, tw = template.shape
-                        if th > height or tw > width:
-                            continue
-                        nmap = ncc_map(mask, template)
-                        for ci, (x0, y0, x1, y1) in enumerate(comps):
-                            xs0 = max(0, x0 - tw // 2)
-                            xs1 = min(nmap.shape[1], x1 - tw // 2 + 1)
-                            ys0 = max(0, y0 - th // 2)
-                            ys1 = min(nmap.shape[0], y1 - th // 2 + 1)
-                            if xs1 <= xs0 or ys1 <= ys0:
+                        for ci, (_, crop) in enumerate(candidates):
+                            if th > crop.shape[0] or tw > crop.shape[1]:
                                 continue
-                            value = float(nmap[ys0:ys1, xs0:xs1].max())
+                            value = float(ncc_map(crop, template).max())
                             if value > scores[wi, ci]:
                                 scores[wi, ci] = value
 
+        if len(candidates) > len(words) + 3:
+            best_per_candidate = scores.max(axis=0)
+            keep = sorted(int(i) for i in np.argsort(best_per_candidate)[::-1][: len(words) + 3])
+            scores = scores[:, keep]
+            candidates = [candidates[i] for i in keep]
+
         best_perm: Optional[Sequence[int]] = None
         best_total = -1e9
-        for perm in itertools.permutations(range(len(comps)), len(words)):
+        for perm in itertools.permutations(range(len(candidates)), len(words)):
             total = sum(float(scores[i, perm[i]]) for i in range(len(words)))
             if total > best_total:
                 best_total = total
@@ -183,8 +244,8 @@ class ClickWordGlyphSolver(Solver):
         if best_perm is None:
             return []
 
-        chosen = [comps[i] for i in best_perm]
-        points = [[int(round((x0 + x1) / 2.0)), int(round((y0 + y1) / 2.0))] for x0, y0, x1, y1 in chosen]
+        chosen = [candidates[i] for i in best_perm]
+        points = [[int(round((box[0] + box[2]) / 2.0)), int(round((box[1] + box[3]) / 2.0))] for box, _ in chosen]
         word_scores = [round(float(scores[i, best_perm[i]]), 4) for i in range(len(words))]
         mean_score = float(np.mean(word_scores)) if word_scores else 0.0
         elapsed = (time.perf_counter() - started) * 1000.0
@@ -196,12 +257,12 @@ class ClickWordGlyphSolver(Solver):
                 variant=self.variant,
                 prior=self.weight,
                 detail={
-                    "boxes": [list(box) for box in chosen],
+                    "boxes": [list(box) for box, _ in chosen],
                     "wordList": words,
                     "word_scores": word_scores,
-                    "candidates": len(comps),
-                    "satThreshold": threshold,
-                    "image_size": [int(width), int(height)],
+                    "candidates": len(candidates),
+                    "source": source,
+                    "image_size": [int(rgb.shape[1]), int(rgb.shape[0])],
                 },
                 elapsed_ms=elapsed,
             )
