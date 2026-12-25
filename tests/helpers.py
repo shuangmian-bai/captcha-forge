@@ -74,3 +74,54 @@ def block_puzzle_pair(
     piece[..., :3] = 180
     piece[..., 3] = np.where(mask, 255, 0)
     return hole, piece
+
+
+def wait_text_image(
+    words=("渐", "令", "反"),
+    centers=((84, 112), (112, 48), (224, 96)),
+    angles=(-18, 18, 0),
+    size: int = 36,
+    width: int = 310,
+    height: int = 155,
+) -> tuple:
+    """合成点选文字验证码（clickWord）：低饱和渐变底图 + 高饱和彩色字 + 旋转。
+
+    需要系统中文字体（与 solvers/clickword/glyph.py 的候选一致）；找不到时抛 RuntimeError，
+    由测试跳过错。
+    """
+    from PIL import Image, ImageDraw, ImageFont
+
+    from solvers.clickword.glyph import _default_fonts
+
+    fonts = _default_fonts()
+    if not fonts:
+        raise RuntimeError("no CJK font")
+    font_path, font_index = fonts[0]
+    xs = np.linspace(0, 1, width)[None, :]
+    ys = np.linspace(0, 1, height)[:, None]
+    base = np.stack(
+        [
+            150 + 30 * xs + 18 * ys,
+            165 + 30 * xs + 18 * ys,
+            200 + 20 * xs + 18 * ys,
+        ],
+        axis=-1,
+    )
+    rgb = np.clip(base, 0, 255).astype(np.uint8)
+    colors = [(220, 40, 40), (40, 60, 220), (30, 150, 60), (200, 30, 160), (30, 140, 150), (210, 120, 20)]
+    for index, (word, (cx, cy), angle) in enumerate(zip(words, centers, angles)):
+        font = ImageFont.truetype(font_path, size, index=font_index)
+        tile = Image.new("L", (size * 2, size * 2), 0)
+        ImageDraw.Draw(tile).text((size // 2, size // 4), word, font=font, fill=255)
+        ink = np.asarray(tile)
+        ys_i, xs_i = np.where(ink > 100)
+        crop = Image.fromarray(ink[ys_i.min() : ys_i.max() + 1, xs_i.min() : xs_i.max() + 1])
+        if angle:
+            crop = crop.rotate(angle, resample=Image.BILINEAR, expand=True)
+        mask = np.asarray(crop) > 80
+        gh, gw = mask.shape
+        y0, x0 = cy - gh // 2, cx - gw // 2
+        region = rgb[y0 : y0 + gh, x0 : x0 + gw]
+        region[mask] = colors[index % len(colors)]
+        rgb[y0 : y0 + gh, x0 : x0 + gw] = region
+    return rgb, [list(c) for c in centers]

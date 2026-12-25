@@ -47,6 +47,20 @@ tests/       pytest
 | `image` | `edge@gray/gauss3` | 只有一张图时退化为竖直边缘搜索（先验低） |
 | `image` + `piece` | `block@white/dark` | 拼图式滑块（AJ-Captcha blockPuzzle 形态）：`image` 是带缺口底图（缺口内暗、边缘一圈高亮线），`piece` 是 RGBA 拼图块（alpha 轮廓即块形状，竖条与底图等高）。`white` 变体用块内边界对齐纯白高亮线，`dark` 变体用"外亮内暗"对比度兜底。返回 `{"x": <竖条左边缘像素列>}` |
 
+
+### 点选文字（clickWord）
+
+AJ-Captcha 风控点选：底图上有若干彩色散字，`hints.wordList` 给出要依次点击的文字。
+
+- 类型：`clickword`，输入 `image`；输出 `{"points": [[x, y], ...]}`（与 wordList 同序，像素坐标）。
+- 方案：`glyph@sat` —— 高饱和掩膜（`core.imaging.saturation_mask`）→ 连通域候选框
+  （`core.imaging.connected_boxes`）→ 用系统中文字体（Noto CJK / 文泉驿 / AR PL / Droid 等候选）
+  渲染 wordList 字形，多字号/多角度做 NCC → 互异分配候选框 → 按顺序返回框中心。
+- 调用示例：`{"type":"clickword","images":{"image":"<base64>"},"hints":{"wordList":["渐","令","反"]},"solvers":["glyph"]}`。
+- 字体：默认用候选路径里的中文字体；可用 `hints.fonts`（`[[path, index], ...]`）补充，
+  找不到任何中文字体时该方案返回空候选并记录日志。
+- 实测：真实站点 clickWord 3 字一次通过（2026-12-26，3/3 命中）。
+
 带透明通道的 PNG 在输入解码时保留为 RGBA（无 alpha 的图仍是 RGB）；拼图块没有
 alpha 时 `block` 方案返回空候选并在诊断里记录原因，不会硬凑一个假坐标。
 

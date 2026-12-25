@@ -12,7 +12,7 @@
 
 from __future__ import annotations
 
-from typing import Callable, Dict, List
+from typing import Callable, Dict, List, Tuple
 
 import numpy as np
 from PIL import Image, ImageFilter
@@ -287,3 +287,57 @@ def resize_mask(mask: np.ndarray, width: int, height: int) -> np.ndarray:
 def integral_image(arr: np.ndarray) -> np.ndarray:
     """供 service/solvers 复用的积分图（局部和、NCC 都用它）。"""
     return _integral(arr)
+
+def saturation_mask(rgb: np.ndarray, threshold: int = 90) -> np.ndarray:
+    """高饱和色块掩膜（True=饱和度高）。
+
+    点选文字类验证码（如 AJ-Captcha clickWord）常用彩色字叠在低饱和渐变/照片底图上：
+    逐像素 max(RGB)-min(RGB) 大于阈值即可把彩色字分离出来。
+    """
+    if rgb.ndim != 3:
+        return np.zeros(rgb.shape[:2], dtype=bool)
+    arr = rgb[..., :3].astype(np.int16)
+    sat = arr.max(axis=2) - arr.min(axis=2)
+    return sat > int(threshold)
+
+
+def connected_boxes(mask: np.ndarray, dilate_size: int = 5) -> List[Tuple[int, int, int, int]]:
+    """连通域外接框（可选先膨胀把断裂笔画连起来），返回 [(x0, y0, x1, y1), ...]（含端点）。
+
+    纯 Python BFS 实现（验证码图很小），不引 scipy / OpenCV。
+    """
+    if mask.ndim != 2 or not mask.any():
+        return []
+    grown = mask.astype(bool)
+    if dilate_size and dilate_size > 1:
+        img = Image.fromarray((grown.astype(np.uint8) * 255))
+        grown = np.asarray(img.filter(ImageFilter.MaxFilter(max(3, int(dilate_size) | 1)))) > 127
+    height, width = grown.shape
+    seen = np.zeros_like(grown, dtype=bool)
+    boxes: List[Tuple[int, int, int, int]] = []
+    for y in range(height):
+        for x in range(width):
+            if not grown[y, x] or seen[y, x]:
+                continue
+            stack = [(y, x)]
+            seen[y, x] = True
+            x0 = x1 = x
+            y0 = y1 = y
+            while stack:
+                cy, cx = stack.pop()
+                if cx < x0:
+                    x0 = cx
+                elif cx > x1:
+                    x1 = cx
+                if cy < y0:
+                    y0 = cy
+                elif cy > y1:
+                    y1 = cy
+                for ny in range(max(0, cy - 1), min(height, cy + 2)):
+                    for nx in range(max(0, cx - 1), min(width, cx + 2)):
+                        if grown[ny, nx] and not seen[ny, nx]:
+                            seen[ny, nx] = True
+                            stack.append((ny, nx))
+            boxes.append((x0, y0, x1, y1))
+    boxes.sort(key=lambda box: (box[1], box[0]))
+    return boxes
